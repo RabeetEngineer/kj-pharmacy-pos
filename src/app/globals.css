@@ -1,0 +1,39 @@
+@import "tailwindcss";
+
+:root {
+  --kj-teal-dark: #095a66;
+  --kj-teal: #0e7c86;
+  --kj-teal-action: #0d9488;
+  --kj-navy: #0f2b33;
+  --kj-canvas: #eef4f6;
+  --kj-surface: #ffffff;
+  --kj-border: #d5e2e6;
+  --kj-text: #14313a;
+  --kj-muted: #527079;
+  --kj-row-active: #e2f4f6;
+}
+
+@theme inline {
+  --color-background: var(--kj-canvas);
+  --color-foreground: var(--kj-text);
+  --font-sans: var(--font-geist-sans), "Segoe UI", system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+html,
+body {
+  background-color: var(--kj-canvas);
+  color: var(--kj-text);
+  font-family: var(--font-sans);
+}
+
+/* Native <dialog> scroll containment */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background-color: rgb(15 43 51 / 0.55);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
