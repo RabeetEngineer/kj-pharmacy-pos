@@ -27,6 +27,12 @@ body {
   font-family: var(--font-sans);
 }
 
+/* Tailwind v4 resets button cursor to default; restore crisp pointer feedback */
+button:not(:disabled),
+a[href] {
+  cursor: pointer;
+}
+
 /* Native <dialog> scroll containment */
 dialog:modal {
   overscroll-behavior: contain;
@@ -36,4 +42,31 @@ dialog::backdrop {
   background-color: rgb(15 43 51 / 0.55);
   overflow: hidden;
   overscroll-behavior: contain;
+}
+
+/* 80mm Thermal Receipt Print Styling */
+@media print {
+  @page {
+    size: 80mm auto;
+    margin: 2mm;
+  }
+
+  body {
+    background: #ffffff !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  #thermal-receipt-root {
+    display: block !important;
+    width: 76mm !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    color: #000000 !important;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+    font-size: 11px !important;
+    line-height: 1.3 !important;
+  }
 }

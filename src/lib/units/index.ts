@@ -118,8 +118,28 @@ export function isBatchExpired(expiryDate: string, referenceDate: string): boole
 }
 
 /**
+ * Returns true if a batch is blocked from sale:
+ * - manually blocked (isBlocked === true)
+ * - expired (expiryDate < referenceDate)
+ * - critical near-expiry (<= minDaysToExpiry remaining, default 30d matching red Blocked badge)
+ */
+export function isBatchBlockedForSale(
+  expiryDate: string,
+  referenceDate: string,
+  isBlocked = false,
+  minDaysToExpiry = 30,
+): boolean {
+  if (isBlocked) return true;
+  const exp = new Date(`${expiryDate.slice(0, 10)}T00:00:00Z`).getTime();
+  const ref = new Date(`${referenceDate.slice(0, 10)}T00:00:00Z`).getTime();
+  const days = Math.floor((exp - ref) / (1000 * 60 * 60 * 24));
+  return days <= minDaysToExpiry;
+}
+
+/**
  * Selects batches using FEFO (First Expired, First Out) while strictly blocking:
  * - expired batches (expiryDate < referenceDate)
+ * - critical near-expiry batches when minDaysToExpiry > 0 (e.g. 30d for POS)
  * - explicitly blocked batches (isBlocked === true)
  * - empty batches (qtyBaseUnits <= 0)
  */
@@ -127,6 +147,7 @@ export function pickFefoBatches(
   batches: BatchCandidate[],
   requestedBaseUnits: number,
   referenceDate: string,
+  minDaysToExpiry = 0,
 ): FefoResult {
   assertNonNegativeInt(requestedBaseUnits, 'requestedBaseUnits');
 
@@ -135,7 +156,11 @@ export function pickFefoBatches(
 
   for (const batch of batches) {
     assertNonNegativeInt(batch.qtyBaseUnits, `qtyBaseUnits for batch ${batch.batchNumber}`);
-    if (isBatchExpired(batch.expiryDate, referenceDate)) {
+    if (
+      isBatchExpired(batch.expiryDate, referenceDate) ||
+      (minDaysToExpiry > 0 &&
+        isBatchBlockedForSale(batch.expiryDate, referenceDate, false, minDaysToExpiry))
+    ) {
       skippedExpiredBatchIds.push(batch.id);
       continue;
     }
