@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
-import { AppHeader } from '@/components/AppHeader';
+import { AppShell } from '@/components/AppShell';
 import { calcGross, formatPaisa, toPaisa } from '@/lib/money';
 import { getDaysToExpiry } from '@/features/inventory';
 import { ExpiryBadge, RxBadge } from '@/features/pos/badges';
@@ -73,16 +73,12 @@ export function ExpiryCenter({
   const activeList = bucketed[bucket];
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#EEF4F6] text-[#14313A]">
-      <AppHeader
-        pharmacyName={pharmacyName}
-        branchName={branchName}
-        userName={userName}
-        counterCode={counterCode}
-        subtitle="30 / 60 / 90-Day Expiry Control Center"
-      />
-
-      <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-3 px-4 py-4">
+    <AppShell
+      pharmacyName={pharmacyName}
+      branchName={branchName}
+      userName={userName}
+      counterCode={counterCode}
+    >
         {/* Value-at-Risk KPI Cards */}
         <section className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
           <div className="rounded-lg border border-red-200 bg-white px-3.5 py-2.5">
@@ -232,7 +228,6 @@ export function ExpiryCenter({
             </table>
           </div>
         </section>
-      </main>
-    </div>
+      </AppShell>
   );
 }

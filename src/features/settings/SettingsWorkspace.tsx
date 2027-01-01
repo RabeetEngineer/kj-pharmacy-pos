@@ -10,7 +10,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { AppHeader } from '@/components/AppHeader';
+import { AppShell } from '@/components/AppShell';
 import type { AuditLogRow, PharmacySettingsRow, StaffRole, StaffRow } from './index';
 import {
   createStaffMemberAction,
@@ -115,16 +115,12 @@ export function SettingsWorkspace({
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#EEF4F6] text-[#14313A]">
-      <AppHeader
-        pharmacyName={pharmacy.name}
-        branchName={pharmacy.branch_name}
-        userName={userName}
-        counterCode={counterCode}
-        subtitle={`Settings, Staff Roles & Audit Logs · ${currentUserRole}`}
-      />
-
-      <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-3 px-4 py-4">
+    <AppShell
+      pharmacyName={pharmacy.name}
+      branchName={pharmacy.branch_name}
+      userName={userName}
+      counterCode={counterCode}
+    >
         {notice && (
           <div
             role={notice.type === 'error' ? 'alert' : 'status'}
@@ -368,7 +364,6 @@ export function SettingsWorkspace({
             </div>
           </section>
         )}
-      </main>
-    </div>
+      </AppShell>
   );
 }

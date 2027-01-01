@@ -9,7 +9,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
-import { AppHeader } from '@/components/AppHeader';
+import { AppShell } from '@/components/AppShell';
 import { formatPaisa } from '@/lib/money';
 import type { DrugLicenseType } from './index';
 import { traceBatchRecallAction, type RecallTraceResult } from './actions';
@@ -122,16 +122,12 @@ export function ComplianceWorkspace({
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#EEF4F6] text-[#14313A]">
-      <AppHeader
-        pharmacyName={pharmacyName}
-        branchName={branchName}
-        userName={userName}
-        counterCode={counterCode}
-        subtitle={`Compliance, DRAP Recall & FBR Readiness · License: ${drugLicenseType}`}
-      />
-
-      <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-3 px-4 py-4">
+    <AppShell
+      pharmacyName={pharmacyName}
+      branchName={branchName}
+      userName={userName}
+      counterCode={counterCode}
+    >
         {/* License Mode Banner */}
         <div
           className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-4 py-2.5 text-xs ${
@@ -402,7 +398,6 @@ export function ComplianceWorkspace({
             </div>
           </section>
         )}
-      </main>
-    </div>
+      </AppShell>
   );
 }

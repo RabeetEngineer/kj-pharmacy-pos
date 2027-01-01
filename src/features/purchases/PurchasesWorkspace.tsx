@@ -11,7 +11,7 @@ import {
   Truck,
   X,
 } from 'lucide-react';
-import { AppHeader } from '@/components/AppHeader';
+import { AppShell } from '@/components/AppShell';
 import { formatPaisa, fromPaisa, toPaisa } from '@/lib/money';
 import { toBaseUnits, type UnitLevel } from '@/lib/units';
 import type { MedicineRow } from '@/features/inventory';
@@ -275,16 +275,12 @@ export function PurchasesWorkspace({
   const totalPayablePaisa = suppliers.reduce((sum, s) => sum + toPaisa(s.current_payable), 0);
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#EEF4F6] text-[#14313A]">
-      <AppHeader
-        pharmacyName={pharmacyName}
-        branchName={branchName}
-        userName={userName}
-        counterCode={counterCode}
-        subtitle="Purchases, Suppliers & Distributor Returns"
-      />
-
-      <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-3 px-4 py-4">
+    <AppShell
+      pharmacyName={pharmacyName}
+      branchName={branchName}
+      userName={userName}
+      counterCode={counterCode}
+    >
         {notice && (
           <div
             role={notice.type === 'error' ? 'alert' : 'status'}
@@ -852,7 +848,6 @@ export function PurchasesWorkspace({
             </section>
           </div>
         )}
-      </main>
-    </div>
+      </AppShell>
   );
 }

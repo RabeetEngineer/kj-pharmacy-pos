@@ -9,7 +9,7 @@ import {
   Truck,
   Users,
 } from 'lucide-react';
-import { AppHeader } from '@/components/AppHeader';
+import { AppShell } from '@/components/AppShell';
 import { calcGross, formatPaisa, toPaisa } from '@/lib/money';
 import { getAuthAndStaff } from '@/lib/supabase/auth';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
@@ -130,16 +130,12 @@ async function AdminLoader() {
   ];
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#EEF4F6] text-[#14313A]">
-      <AppHeader
-        pharmacyName={staff.pharmacyName}
-        branchName={staff.branchName}
-        userName={staff.fullName}
-        counterCode={staff.counterCode}
-        subtitle={`Owner KPIs & Dashboard · ${staff.role}`}
-      />
-
-      <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-4 px-4 py-5">
+    <AppShell
+      pharmacyName={staff.pharmacyName}
+      branchName={staff.branchName}
+      userName={staff.fullName}
+      counterCode={staff.counterCode}
+    >
         <div className="rounded-lg border border-[#D5E2E6] bg-white p-4">
           <h2 className="text-sm font-bold text-[#0F2B33]">KJ Pharmacy POS — Live Operations</h2>
           <p className="mt-1 text-xs text-[#527079]">
@@ -172,8 +168,7 @@ async function AdminLoader() {
             );
           })}
         </div>
-      </main>
-    </div>
+    </AppShell>
   );
 }
 

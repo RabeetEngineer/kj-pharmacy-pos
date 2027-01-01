@@ -122,13 +122,12 @@ export function KhataWorkspace({
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#EEF4F6] text-[#14313A]">
+    <div className="flex min-h-screen flex-col bg-[#EEF4F6] text-[#14313A] text-sm">
       <AppHeader
         pharmacyName={pharmacyName}
         branchName={branchName}
         userName={userName}
         counterCode={counterCode}
-        subtitle="Customer Udhaar Khata & WhatsApp Reminders"
       />
 
       <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-3 px-4 py-4">

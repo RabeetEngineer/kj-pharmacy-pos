@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from 'react';
 import { Download, Printer } from 'lucide-react';
-import { AppHeader } from '@/components/AppHeader';
+import { AppShell } from '@/components/AppShell';
 import { formatPaisa } from '@/lib/money';
 import type { ProfitLossSummary } from './index';
 import { fetchProfitLossReportAction } from './actions';
@@ -80,18 +80,12 @@ export function ReportsWorkspace({
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#EEF4F6] text-[#14313A]">
-      <div className="no-print">
-        <AppHeader
-          pharmacyName={pharmacyName}
-          branchName={branchName}
-          userName={userName}
-          counterCode={counterCode}
-          subtitle="Profit, Loss & Tax Reports"
-        />
-      </div>
-
-      <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-3 px-4 py-4">
+    <AppShell
+      pharmacyName={pharmacyName}
+      branchName={branchName}
+      userName={userName}
+      counterCode={counterCode}
+    >
         <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#D5E2E6] bg-white px-3.5 py-2.5 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
             <button type="button" onClick={() => pickPreset('today')} className="rounded border border-[#CBD9DE] px-2.5 py-1 font-semibold hover:bg-[#E2F4F6]">Today</button>
@@ -194,7 +188,6 @@ export function ReportsWorkspace({
             </table>
           </div>
         </section>
-      </main>
-    </div>
+      </AppShell>
   );
 }

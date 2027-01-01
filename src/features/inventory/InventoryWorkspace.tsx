@@ -1,16 +1,13 @@
 'use client';
 
-import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import {
   AlertTriangle,
-  ArrowLeft,
   Ban,
   Boxes,
   CheckCircle2,
   Download,
   FlaskConical,
-  LogOut,
   PackageCheck,
   PackagePlus,
   Pencil,
@@ -20,10 +17,10 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { AppHeader } from '@/components/AppHeader';
 import { formatPaisa, toPaisa } from '@/lib/money';
 import { formatStockBreakdown, toBaseUnits, type UnitLevel } from '@/lib/units';
 import { doesBarcodeMatchGtin, parseGs1Barcode } from '@/lib/barcode/gs1';
-import { signOutAction } from '@/features/auth/actions';
 import { ExpiryBadge, RxBadge, StockBadge, UnitBadge } from '@/features/pos/badges';
 import {
   calcMultiBatchValuation,
@@ -326,80 +323,23 @@ export function InventoryWorkspace({
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#EEF4F6] text-[#14313A]">
-      {/* TOP TEAL BAR */}
-      <header className="bg-gradient-to-r from-[#095A66] to-[#0E7C86] text-white shadow-sm">
-        <div className="mx-auto flex w-full max-w-[1600px] flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-          <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-md bg-white/15 text-sm font-black ring-1 ring-white/25">
-              KJ
-            </div>
-            <div className="leading-tight">
-              <h1 className="text-sm font-bold tracking-tight">{pharmacyName}</h1>
-              <p className="text-[11px] text-teal-100">
-                {branchName} · Live Inventory, Batches &amp; Stock-In
-              </p>
-            </div>
+    <div className="flex min-h-screen flex-col bg-[#EEF4F6] text-[#14313A] text-sm">
+      <AppHeader
+        pharmacyName={pharmacyName}
+        branchName={branchName}
+        userName={cashierName}
+        counterCode={counterCode}
+      />
 
-            <nav className="ml-2 hidden items-center gap-1 border-l border-white/20 pl-3 md:flex" aria-label="Workspace navigation">
-              <Link
-                href="/pos"
-                className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium text-teal-100 hover:bg-white/15 hover:text-white"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                POS
-              </Link>
-              <Link
-                href="/inventory"
-                className="rounded bg-white/20 px-2.5 py-1 text-xs font-semibold text-white"
-              >
-                Inventory
-              </Link>
-              <Link
-                href="/purchases"
-                className="rounded px-2.5 py-1 text-xs font-medium text-teal-100 hover:bg-white/15 hover:text-white"
-              >
-                Purchases
-              </Link>
-              <Link
-                href="/expiry"
-                className="rounded px-2.5 py-1 text-xs font-medium text-teal-100 hover:bg-white/15 hover:text-white"
-              >
-                Expiry
-              </Link>
-              <Link
-                href="/khata"
-                className="rounded px-2.5 py-1 text-xs font-medium text-teal-100 hover:bg-white/15 hover:text-white"
-              >
-                Khata
-              </Link>
-              <Link
-                href="/compliance"
-                className="rounded px-2 py-1 text-[11px] font-medium text-teal-100 hover:bg-white/15 hover:text-white"
-              >
-                Compliance
-              </Link>
-              <Link
-                href="/reports"
-                className="rounded px-2 py-1 text-[11px] font-medium text-teal-100 hover:bg-white/15 hover:text-white"
-              >
-                Reports
-              </Link>
-              <Link
-                href="/settings"
-                className="rounded px-2 py-1 text-[11px] font-medium text-teal-100 hover:bg-white/15 hover:text-white"
-              >
-                Settings
-              </Link>
-              <Link
-                href="/admin"
-                className="rounded px-2.5 py-1 text-xs font-medium text-teal-100 hover:bg-white/15 hover:text-white"
-              >
-                Admin
-              </Link>
-            </nav>
+      <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-3 px-4 py-4">
+        {/* Page Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#D5E2E6] bg-white px-3.5 py-2 shadow-[0_1px_2px_rgba(15,43,51,0.03)]">
+          <div>
+            <h1 className="text-sm font-bold text-[#0F2B33]">Inventory, Batches &amp; Stock-In</h1>
+            <p className="text-[11px] text-[#527079]">
+              Manage medicines catalog, batch stock-in, expiry blocks, and generic salts.
+            </p>
           </div>
-
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -411,7 +351,7 @@ export function InventoryWorkspace({
                   showNotice(res.ok ? 'success' : 'error', res.ok ? (res.message ?? 'Loaded 25 PK medicines + sample stock.') : (res.error ?? 'Failed.'));
                 })
               }
-              className="inline-flex items-center gap-1.5 rounded-md bg-white/15 px-2.5 py-1 text-[11px] font-semibold ring-1 ring-white/25 transition hover:bg-white/25 disabled:opacity-60"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#CBD9DE] bg-[#F8FBFC] px-2.5 text-xs font-semibold text-[#14313A] transition hover:border-[#0E7C86] hover:bg-[#E2F4F6] disabled:opacity-60"
             >
               25 PK Starter + Stock
             </button>
@@ -419,31 +359,14 @@ export function InventoryWorkspace({
               type="button"
               disabled={isPending}
               onClick={handleLoadDemo}
-              className="inline-flex items-center gap-1.5 rounded-md bg-white/15 px-2.5 py-1 text-[11px] font-semibold ring-1 ring-white/25 transition hover:bg-white/25 disabled:opacity-60"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#CBD9DE] bg-[#F8FBFC] px-2.5 text-xs font-semibold text-[#14313A] transition hover:border-[#0E7C86] hover:bg-[#E2F4F6] disabled:opacity-60"
             >
-              <Sparkles className="h-3.5 w-3.5 text-teal-200" aria-hidden="true" />
+              <Sparkles className="h-3.5 w-3.5 text-[#0E7C86]" aria-hidden="true" />
               Load Demo Data
             </button>
-            <div className="hidden items-center gap-1.5 border-l border-white/20 pl-2 text-[11px] sm:flex">
-              <span className="rounded bg-white/15 px-1.5 py-0.5 font-mono font-semibold">
-                {counterCode}
-              </span>
-              <span className="text-teal-50">{cashierName}</span>
-            </div>
-            <form action={signOutAction}>
-              <button
-                type="submit"
-                className="inline-flex items-center gap-1 rounded-md border border-white/25 bg-[#095A66]/60 px-2.5 py-1 text-[11px] font-semibold transition hover:bg-[#095A66]"
-              >
-                <LogOut className="h-3 w-3" aria-hidden="true" />
-                Logout
-              </button>
-            </form>
           </div>
         </div>
-      </header>
 
-      <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-3 px-4 py-3.5">
         {/* Notice Banner */}
         {notice && (
           <div

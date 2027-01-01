@@ -41,6 +41,7 @@ export async function queueOfflineSale(params: {
   pharmacyId: string;
   netPayablePaisa: number;
   payload: CompleteSalePayload;
+  invoicePreview?: string;
 }): Promise<PendingSaleRecord | null> {
   const db = getOfflineDb();
   if (!db) return null;
@@ -48,7 +49,9 @@ export async function queueOfflineSale(params: {
   const record: PendingSaleRecord = {
     clientTxId: params.payload.clientTxId,
     pharmacyId: params.pharmacyId,
-    invoicePreview: `OFF-${params.payload.counterCode}-${params.payload.clientTxId.slice(0, 4).toUpperCase()}`,
+    invoicePreview:
+      params.invoicePreview ??
+      `OFF-${params.payload.counterCode}-${params.payload.clientTxId.slice(0, 4).toUpperCase()}`,
     netPayablePaisa: params.netPayablePaisa,
     payload: params.payload,
     status: 'PENDING',
@@ -86,48 +89,81 @@ export async function removeSyncedSale(clientTxId: string): Promise<void> {
   await db.pending_sales.delete(clientTxId);
 }
 
+let activeReplayPromise: Promise<{
+  synced: number;
+  failed: number;
+  records: PendingSaleRecord[];
+}> | null = null;
+let replayDirty = false;
+
 /**
- * Sequentially replays PENDING/FAILED offline sales through complete_pharmacy_sale RPC
- * using client_tx_id idempotency. Keeps conflicted sales in the queue with error context.
+ * Sequentially replays PENDING/FAILED sales through complete_pharmacy_sale RPC
+ * using client_tx_id idempotency. Single-flight safe: concurrent callers share
+ * the active pass, and any newly enqueued bills trigger an immediate follow-up pass.
  */
 export async function replayPendingSales(): Promise<{
   synced: number;
   failed: number;
   records: PendingSaleRecord[];
 }> {
-  const db = getOfflineDb();
-  if (!db) return { synced: 0, failed: 0, records: [] };
-
-  const candidates = await db.pending_sales
-    .where('status')
-    .anyOf(['PENDING', 'FAILED'])
-    .sortBy('createdAt');
-
-  let synced = 0;
-  let failed = 0;
-
-  for (const current of candidates) {
-    const syncing = transitionPendingSale(current, { type: 'SYNCING' });
-    await db.pending_sales.put(syncing);
-
-    const res = await completeSaleAction(syncing.payload);
-    if (res.ok) {
-      const done = transitionPendingSale(syncing, {
-        type: 'SYNCED',
-        invoiceNumber: res.invoiceNumber ?? syncing.invoicePreview,
-      });
-      await db.pending_sales.put(done);
-      synced += 1;
-    } else {
-      const errRec = transitionPendingSale(syncing, {
-        type: 'FAILED',
-        error: res.error ?? 'Sync failed',
-      });
-      await db.pending_sales.put(errRec);
-      failed += 1;
-    }
+  if (activeReplayPromise) {
+    replayDirty = true;
+    return activeReplayPromise;
   }
 
-  const records = await listPendingSales();
-  return { synced, failed, records };
+  activeReplayPromise = (async () => {
+    const db = getOfflineDb();
+    if (!db) return { synced: 0, failed: 0, records: [] };
+
+    let synced = 0;
+    let failed = 0;
+
+    do {
+      replayDirty = false;
+      const candidates = await db.pending_sales
+        .where('status')
+        .anyOf(['PENDING', 'FAILED'])
+        .sortBy('createdAt');
+
+      for (const current of candidates) {
+        const syncing = transitionPendingSale(current, { type: 'SYNCING' });
+        await db.pending_sales.put(syncing);
+
+        try {
+          const res = await completeSaleAction(syncing.payload);
+          if (res.ok) {
+            const done = transitionPendingSale(syncing, {
+              type: 'SYNCED',
+              invoiceNumber: res.invoiceNumber ?? syncing.invoicePreview,
+            });
+            await db.pending_sales.put(done);
+            synced += 1;
+          } else {
+            const errRec = transitionPendingSale(syncing, {
+              type: 'FAILED',
+              error: res.error ?? 'Sync failed',
+            });
+            await db.pending_sales.put(errRec);
+            failed += 1;
+          }
+        } catch (err) {
+          const errRec = transitionPendingSale(syncing, {
+            type: 'FAILED',
+            error: err instanceof Error ? err.message : 'Network error during sync',
+          });
+          await db.pending_sales.put(errRec);
+          failed += 1;
+        }
+      }
+    } while (replayDirty);
+
+    const records = await listPendingSales();
+    return { synced, failed, records };
+  })();
+
+  try {
+    return await activeReplayPromise;
+  } finally {
+    activeReplayPromise = null;
+  }
 }

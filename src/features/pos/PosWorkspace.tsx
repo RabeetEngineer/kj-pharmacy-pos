@@ -10,7 +10,6 @@ import {
   Clock,
   FileText,
   History,
-  LogOut,
   PauseCircle,
   Printer,
   RefreshCw,
@@ -21,6 +20,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { AppHeader } from '@/components/AppHeader';
 import {
   calcChange,
   calcLineTotal,
@@ -36,7 +36,6 @@ import {
   type UnitLevel,
 } from '@/lib/units';
 import { doesBarcodeMatchGtin, parseGs1Barcode } from '@/lib/barcode/gs1';
-import { signOutAction } from '@/features/auth/actions';
 import { canDispenseForLicense, type DrugLicenseType } from '@/features/compliance';
 import type { BatchRow, MedicineRow } from '@/features/inventory';
 import type { CustomerRow } from '@/features/khata';
@@ -49,7 +48,6 @@ import {
 } from '@/features/sync/worker';
 import type { PendingSaleRecord } from '@/features/sync/queue';
 import {
-  completeSaleAction,
   fetchCashBookAction,
   fetchMedicineBatchesAction,
   fetchRecentBillsAction,
@@ -726,7 +724,7 @@ export function PosWorkspace({
     setShowDropdown(false);
     setEntryInput('');
 
-    // Client-side pre-check (authoritative check still runs FOR UPDATE in Postgres RPC)
+    // Synchronous local safety checks (<5ms, zero network round-trip)
     for (const row of cart) {
       const baseQty = toBaseUnits(row.qty, row.unitLevel, row.unitConfig);
       if (baseQty <= 0) {
@@ -735,6 +733,13 @@ export function PosWorkspace({
       }
       if (billType === 'SALE') {
         const med = medicines.find((m) => m.id === row.medicineId);
+        if (med) {
+          const licenseCheck = canDispenseForLicense(drugLicenseType, med.schedule_type);
+          if (!licenseCheck.allowed) {
+            notify('error', licenseCheck.reason ?? `${row.medicineName} is restricted under your license.`);
+            return;
+          }
+        }
         const liveBatch = med?.batches.find((b) => b.id === row.batchId);
         if (
           isBatchBlockedForSale(
@@ -766,6 +771,24 @@ export function PosWorkspace({
         ? totals.netPaisa
         : cashReceivedPaisa;
 
+    const saleNetPaisa = totals.netPaisa;
+    const saleGrossPaisa = totals.grossPaisa;
+    const saleDiscountPaisa = totals.discountPaisa;
+    const saleTaxPaisa = totals.taxPaisa;
+    const saleBillType = billType;
+    const salePaymentMode = paymentMode;
+    const saleCustomerId = paymentMode === 'UDHAAR' ? selectedCustomerId : '';
+    const saleCustomerName =
+      paymentMode === 'UDHAAR' && selectedCustomer
+        ? selectedCustomer.name
+        : customerName.trim() || 'Walk-in Patient';
+    const saleCustomerPhone =
+      paymentMode === 'UDHAAR' && selectedCustomer?.phone
+        ? selectedCustomer.phone
+        : mobileNumber.trim() || undefined;
+    const salePrescriberName = prescriberName.trim() || undefined;
+    const saleCreatedAt = new Date().toISOString();
+
     const receiptItemsSnapshot = cart.map((row, idx) => {
       const line = lineResults[idx];
       const med = medicines.find((m) => m.id === row.medicineId);
@@ -785,18 +808,12 @@ export function PosWorkspace({
     const salePayload = {
       clientTxId: pendingClientTxId,
       counterCode,
-      billType,
-      paymentMode,
-      customerId: paymentMode === 'UDHAAR' ? selectedCustomerId : undefined,
-      customerName:
-        paymentMode === 'UDHAAR' && selectedCustomer
-          ? selectedCustomer.name
-          : customerName.trim() || 'Walk-in Patient',
-      customerPhone:
-        paymentMode === 'UDHAAR' && selectedCustomer?.phone
-          ? selectedCustomer.phone
-          : mobileNumber.trim() || undefined,
-      prescriberName: prescriberName.trim() || undefined,
+      billType: saleBillType,
+      paymentMode: salePaymentMode,
+      customerId: saleCustomerId || undefined,
+      customerName: saleCustomerName,
+      customerPhone: saleCustomerPhone,
+      prescriberName: salePrescriberName,
       cashReceived: fromPaisa(effectiveCashPaisa),
       items: cart.map((row) => {
         const med = medicines.find((m) => m.id === row.medicineId);
@@ -812,146 +829,129 @@ export function PosWorkspace({
       }),
     };
 
-    const queueLocallyAsOffline = async () => {
-      const queued = await queueOfflineSale({
-        pharmacyId,
-        netPayablePaisa: totals.netPaisa,
-        payload: salePayload,
-      });
-      const latest = await listPendingSales();
-      setPendingQueue(latest);
-      setMedicines((prev) =>
-        prev.map((m) => ({
-          ...m,
-          batches: m.batches.map((b) => {
-            const match = salePayload.items.find((it) => it.batchId === b.id);
-            if (!match) return b;
-            const delta = billType === 'RETURN' ? match.qtyBaseUnits : -match.qtyBaseUnits;
-            return { ...b, qty_base_units: Math.max(0, b.qty_base_units + delta) };
-          }),
-        })),
-      );
-      setTodaySalesPaisa((prev) =>
-        billType === 'RETURN' ? prev - totals.netPaisa : prev + totals.netPaisa,
-      );
-      if (openPrint) {
-        setReceipt({
-          pharmacyName,
-          branchName,
-          licenseNumber,
-          phone,
-          address,
-          invoiceNumber: `${queued?.invoicePreview ?? 'OFFLINE'} (OFFLINE-PENDING)`,
-          billType,
-          paymentMode,
-          cashierName,
-          customerName: customerName.trim() || 'Walk-in Patient',
-          prescriberName: prescriberName.trim() || null,
-          createdAt: new Date().toISOString(),
-          grossPaisa: totals.grossPaisa,
-          discountPaisa: totals.discountPaisa,
-          taxPaisa: totals.taxPaisa,
-          netPayablePaisa: totals.netPaisa,
-          cashReceivedPaisa: effectiveCashPaisa,
-          changeAmountPaisa: calcChange(totals.netPaisa, effectiveCashPaisa),
-          items: receiptItemsSnapshot,
-        });
-      }
-      notify('info', 'Offline: Bill queued safely in IndexedDB and will auto-sync when online.');
-      resetCart();
+    const browserOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    const invoicePreview = `${browserOnline ? 'LOC' : 'OFF'}-${counterCode}-${salePayload.clientTxId.slice(0, 4).toUpperCase()}`;
+
+    const optimisticRecord: PendingSaleRecord = {
+      clientTxId: salePayload.clientTxId,
+      pharmacyId,
+      invoicePreview,
+      netPayablePaisa: saleNetPaisa,
+      payload: salePayload,
+      status: 'PENDING',
+      attempts: 0,
+      lastError: null,
+      syncedInvoiceNumber: null,
+      createdAt: saleCreatedAt,
     };
 
-    startTransition(async () => {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        await queueLocallyAsOffline();
-        return;
-      }
+    // 1. Optimistic in-memory updates (0ms — zero await!)
+    setMedicines((prev) =>
+      prev.map((m) => ({
+        ...m,
+        batches: m.batches.map((b) => {
+          const match = salePayload.items.find((it) => it.batchId === b.id);
+          if (!match) return b;
+          const delta = saleBillType === 'RETURN' ? match.qtyBaseUnits : -match.qtyBaseUnits;
+          return { ...b, qty_base_units: Math.max(0, b.qty_base_units + delta) };
+        }),
+      })),
+    );
+    setTodaySalesPaisa((prev) =>
+      saleBillType === 'RETURN' ? prev - saleNetPaisa : prev + saleNetPaisa,
+    );
+    if (salePaymentMode === 'UDHAAR' && saleCustomerId) {
+      setCustomers((prev) =>
+        prev.map((c) => {
+          if (c.id !== saleCustomerId) return c;
+          const current = toPaisa(c.current_balance);
+          const next =
+            saleBillType === 'RETURN'
+              ? Math.max(0, current - saleNetPaisa)
+              : current + saleNetPaisa;
+          return { ...c, current_balance: fromPaisa(next) };
+        }),
+      );
+    }
+    setPendingQueue((prev) => [optimisticRecord, ...prev]);
 
-      const res = await completeSaleAction(salePayload);
+    // 2. Open receipt immediately on F12
+    if (openPrint) {
+      setReceipt({
+        pharmacyName,
+        branchName,
+        licenseNumber,
+        phone,
+        address,
+        invoiceNumber: browserOnline ? invoicePreview : `${invoicePreview} (OFFLINE)`,
+        billType: saleBillType,
+        paymentMode: salePaymentMode,
+        cashierName,
+        customerName: saleCustomerName,
+        prescriberName: salePrescriberName ?? null,
+        createdAt: saleCreatedAt,
+        grossPaisa: saleGrossPaisa,
+        discountPaisa: saleDiscountPaisa,
+        taxPaisa: saleTaxPaisa,
+        netPayablePaisa: saleNetPaisa,
+        cashReceivedPaisa: effectiveCashPaisa,
+        changeAmountPaisa: calcChange(saleNetPaisa, effectiveCashPaisa),
+        items: receiptItemsSnapshot,
+      });
+    }
 
-      if (!res.ok) {
-        if (!res.conflict && /fetch|network|offline|timeout/i.test(res.error ?? '')) {
-          await queueLocallyAsOffline();
+    // 3. Reset cart & return keyboard focus to F1 search bar immediately
+    resetCart(openPrint);
+    notify(
+      browserOnline ? 'success' : 'info',
+      browserOnline
+        ? `Saved ${invoicePreview} (${formatPaisa(saleNetPaisa)}) — syncing in background.`
+        : `Offline: ${invoicePreview} queued in IndexedDB — will auto-sync when online.`,
+    );
+
+    // 4. Persist to Dexie IndexedDB & trigger silent background Supabase sync
+    void (async () => {
+      try {
+        await queueOfflineSale({
+          pharmacyId,
+          netPayablePaisa: saleNetPaisa,
+          payload: salePayload,
+          invoicePreview,
+        });
+        setPendingQueue(await listPendingSales());
+
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
           return;
         }
-        notify('error', res.error ?? 'Checkout failed.');
-        // Targeted conflict recovery: fetch ONLY the affected medicine's fresh batches
-        if (res.conflict?.medicineId) {
-          const fresh = await fetchMedicineBatchesAction(res.conflict.medicineId);
-          if (fresh.ok && fresh.batches) {
-            setMedicines((prev) =>
-              prev.map((m) =>
-                m.id === res.conflict?.medicineId ? { ...m, batches: fresh.batches! } : m,
-              ),
-            );
+
+        const { records } = await replayPendingSales();
+        setPendingQueue(records);
+
+        const settled = records.find((r) => r.clientTxId === salePayload.clientTxId);
+        if (settled?.status === 'FAILED') {
+          notify(
+            'error',
+            `Sync issue for ${settled.invoicePreview}: ${settled.lastError ?? 'Queued for retry.'}`,
+          );
+          const affectedMedId = salePayload.items[0]?.medicineId;
+          if (affectedMedId && /stock|blocked|expired/i.test(settled.lastError ?? '')) {
+            const fresh = await fetchMedicineBatchesAction(affectedMedId);
+            if (fresh.ok && fresh.batches) {
+              setMedicines((prev) =>
+                prev.map((m) =>
+                  m.id === affectedMedId ? { ...m, batches: fresh.batches! } : m,
+                ),
+              );
+            }
           }
         }
-        return;
-      }
-
-      // Immediately update affected batch quantities & Today's Sales locally (no full refetch!)
-      if (res.updatedBatches && res.updatedBatches.length > 0) {
-        const updateMap = new Map(res.updatedBatches.map((b) => [b.batchId, b.qtyBaseUnits]));
-        setMedicines((prev) =>
-          prev.map((m) => ({
-            ...m,
-            batches: m.batches.map((b) =>
-              updateMap.has(b.id) ? { ...b, qty_base_units: updateMap.get(b.id)! } : b,
-            ),
-          })),
+      } catch (err) {
+        notify(
+          'error',
+          `Local queue warning: ${err instanceof Error ? err.message : 'Could not persist sale.'}`,
         );
       }
-
-      const netPaisa = res.netPayablePaisa ?? totals.netPaisa;
-      if (!res.duplicate) {
-        setTodaySalesPaisa((prev) => (billType === 'RETURN' ? prev - netPaisa : prev + netPaisa));
-        if (paymentMode === 'UDHAAR' && selectedCustomerId) {
-          setCustomers((prev) =>
-            prev.map((c) => {
-              if (c.id !== selectedCustomerId) return c;
-              const current = toPaisa(c.current_balance);
-              const next = billType === 'RETURN' ? Math.max(0, current - netPaisa) : current + netPaisa;
-              return { ...c, current_balance: fromPaisa(next) };
-            }),
-          );
-        }
-      }
-
-      setShowDropdown(false);
-      setEntryInput('');
-
-      if (openPrint) {
-        setReceipt({
-          pharmacyName,
-          branchName,
-          licenseNumber,
-          phone,
-          address,
-          invoiceNumber: res.invoiceNumber ?? 'INV',
-          billType,
-          paymentMode,
-          cashierName,
-          customerName: customerName.trim() || 'Walk-in Patient',
-          prescriberName: prescriberName.trim() || null,
-          createdAt: res.createdAt ?? new Date().toISOString(),
-          grossPaisa: totals.grossPaisa,
-          discountPaisa: totals.discountPaisa,
-          taxPaisa: totals.taxPaisa,
-          netPayablePaisa: netPaisa,
-          cashReceivedPaisa: res.cashReceivedPaisa ?? effectiveCashPaisa,
-          changeAmountPaisa: res.changeAmountPaisa ?? calcChange(netPaisa, effectiveCashPaisa),
-          items: receiptItemsSnapshot,
-        });
-      }
-
-      notify(
-        'success',
-        res.duplicate
-          ? `Recovered existing invoice ${res.invoiceNumber} (duplicate retry prevented).`
-          : `Saved invoice ${res.invoiceNumber} (${formatPaisa(netPaisa)}).`,
-      );
-      resetCart(openPrint);
-    });
+    })();
   };
 
   const updateRow = (
@@ -1105,163 +1105,95 @@ export function PosWorkspace({
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#EEF4F6] text-[#14313A]">
-      {/* TOP TEAL BAR */}
-      <header className="no-print bg-gradient-to-r from-[#095A66] to-[#0E7C86] text-white shadow-sm">
-        <div className="mx-auto flex w-full max-w-[1600px] flex-nowrap items-center justify-between gap-2 whitespace-nowrap px-2.5 py-1.5">
-            <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto">
-              <div className="flex shrink-0 items-center gap-1.5">
-                <div className="flex h-7 w-7 items-center justify-center rounded-md bg-white/15 text-xs font-black tracking-tight ring-1 ring-white/25">
-                  KJ
-                </div>
-                <div className="hidden leading-tight xl:block">
-                  <div className="text-xs font-bold tracking-tight">{pharmacyName}</div>
-                  <div className="text-[10px] text-teal-100">{branchName}</div>
-                </div>
-              </div>
-
-              <nav
-                className="hidden items-center gap-0.5 border-l border-white/20 pl-2 md:flex"
-                aria-label="Workspace navigation"
-              >
-                <Link href="/pos" className="rounded bg-white/20 px-1.5 py-1 text-[11px] font-semibold">
-                  POS
-                </Link>
-                <Link
-                  href="/inventory"
-                  className="rounded px-1.5 py-1 text-[11px] font-medium text-teal-100 transition hover:bg-white/15 hover:text-white"
-                >
-                  Inventory
-                </Link>
-                <Link
-                  href="/purchases"
-                  className="rounded px-1.5 py-1 text-[11px] font-medium text-teal-100 transition hover:bg-white/15 hover:text-white"
-                >
-                  Purchases
-                </Link>
-                <Link
-                  href="/expiry"
-                  className="rounded px-1.5 py-1 text-[11px] font-medium text-teal-100 transition hover:bg-white/15 hover:text-white"
-                >
-                  Expiry
-                </Link>
-                <Link
-                  href="/khata"
-                  className="rounded px-1.5 py-1 text-[11px] font-medium text-teal-100 transition hover:bg-white/15 hover:text-white"
-                >
-                  Khata
-                </Link>
-                <Link
-                  href="/compliance"
-                  className="rounded px-1.5 py-1 text-[11px] font-medium text-teal-100 transition hover:bg-white/15 hover:text-white"
-                >
-                  Compliance
-                </Link>
-                <Link
-                  href="/reports"
-                  className="rounded px-1.5 py-1 text-[11px] font-medium text-teal-100 transition hover:bg-white/15 hover:text-white"
-                >
-                  Reports
-                </Link>
-                <Link
-                  href="/settings"
-                  className="rounded px-1.5 py-1 text-[11px] font-medium text-teal-100 transition hover:bg-white/15 hover:text-white"
-                >
-                  Settings
-                </Link>
-                <Link
-                  href="/admin"
-                  className="rounded px-1.5 py-1 text-[11px] font-medium text-teal-100 transition hover:bg-white/15 hover:text-white"
-                >
-                  Admin
-                </Link>
-              </nav>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1">
-              <span
-                className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-semibold tabular-nums ring-1 ring-white/20"
-                title="Today's net sales total (Cash + Card + Udhaar minus Returns). Click Cash for cash-in-drawer."
-              >
-                <span className="font-normal text-teal-100">Sales:</span>
-                {formatPaisa(todaySalesPaisa)}
-              </span>
-              <span className="hidden items-center gap-1 rounded-full bg-white/12 px-2 py-0.5 text-[11px] font-medium text-teal-50 ring-1 ring-white/15 2xl:inline-flex">
-                <Clock className="h-3 w-3" aria-hidden="true" />
-                Shift A
-              </span>
-              <button
-                type="button"
-                onClick={handleOpenCashBook}
-                className="inline-flex items-center gap-1 rounded bg-white/15 px-2 py-1 text-[11px] font-medium transition hover:bg-white/25"
-                title="Today's Cash Book"
-              >
-                <Wallet className="h-3 w-3" aria-hidden="true" />
-                Cash
-              </button>
-              <button
-                type="button"
-                onClick={handleOpenRecentBills}
-                className="inline-flex items-center gap-1 rounded bg-white/15 px-2 py-1 text-[11px] font-medium transition hover:bg-white/25"
-                title="Recent Bills"
-              >
-                <FileText className="h-3 w-3" aria-hidden="true" />
-                Bills
-              </button>
-              <button
-                type="button"
-                onClick={() => demandDialogRef.current?.showModal()}
-                className="inline-flex items-center gap-1 rounded bg-white/15 px-2 py-1 text-[11px] font-medium transition hover:bg-white/25"
-                title="Demand Book (F6)"
-              >
-                <BookOpen className="h-3 w-3" aria-hidden="true" />
-                ({demandEntries.length})
-              </button>
-
-              <button
-                type="button"
-                onClick={() => syncDialogRef.current?.showModal()}
-                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 transition ${
-                  !isOnline || pendingQueue.some((p) => p.status === 'PENDING' || p.status === 'FAILED')
-                    ? 'bg-amber-500/25 text-amber-100 ring-amber-300/50 hover:bg-amber-500/35'
-                    : 'bg-emerald-500/20 text-emerald-100 ring-emerald-300/40 hover:bg-emerald-500/30'
-                }`}
-              >
-                {!isOnline || pendingQueue.some((p) => p.status === 'PENDING' || p.status === 'FAILED') ? (
-                  <>
-                    <AlertTriangle className="h-3 w-3 text-amber-300" aria-hidden="true" />
-                    Off·{pendingQueue.filter((p) => p.status !== 'SYNCED').length}
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="h-3 w-3 text-emerald-300" aria-hidden="true" />
-                    Online
-                  </>
-                )}
-              </button>
-
-              <span className="hidden rounded bg-white/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold sm:inline-block">
-                {counterCode}
-              </span>
-              <span className="hidden max-w-[90px] truncate text-[11px] font-medium text-teal-50 xl:inline-block">
-                {cashierName}
-              </span>
-              <form action={signOutAction} className="inline-flex">
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1 rounded border border-white/25 bg-[#095A66]/60 px-2 py-1 text-[11px] font-semibold transition hover:bg-[#095A66]"
-                  title="Logout (F10)"
-                >
-                  <LogOut className="h-3 w-3" aria-hidden="true" />
-                  F10
-                </button>
-              </form>
-            </div>
-        </div>
-      </header>
+    <div className="flex min-h-screen flex-col bg-[#EEF4F6] text-[#14313A] text-sm">
+      <AppHeader
+        pharmacyName={pharmacyName}
+        branchName={branchName}
+        userName={cashierName}
+        counterCode={counterCode}
+        isOnline={isOnline}
+        pendingSyncCount={pendingQueue.filter((p) => p.status !== 'SYNCED').length}
+        onSyncStatusClick={() => syncDialogRef.current?.showModal()}
+      />
 
       {/* MAIN CONTENT */}
-      <main className="no-print mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-2 px-3 py-2.5">
+      <main className="no-print mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-3 px-4 py-4">
+        {/* POS Page Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#D5E2E6] bg-white px-3.5 py-2 shadow-[0_1px_2px_rgba(15,43,51,0.03)]">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#E2F4F6] px-2.5 text-xs font-semibold tabular-nums text-[#095A66]"
+              title="Today's net sales total (Cash + Card + Udhaar minus Returns). Click Cash for cash-in-drawer."
+            >
+              <span className="font-normal text-[#527079]">Today&apos;s Sales:</span>
+              {formatPaisa(todaySalesPaisa)}
+            </span>
+            <span className="inline-flex h-8 items-center gap-1 rounded-md border border-[#CBD9DE] bg-[#F8FBFC] px-2.5 text-xs font-medium text-[#14313A]">
+              <Clock className="h-3.5 w-3.5 text-[#0E7C86]" aria-hidden="true" />
+              Shift A
+            </span>
+            <button
+              type="button"
+              onClick={() => syncDialogRef.current?.showModal()}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold tabular-nums transition ${
+                pendingQueue.some((p) => p.status === 'FAILED')
+                  ? 'border-red-300 bg-red-50 text-red-700 hover:bg-red-100'
+                  : pendingQueue.some((p) => p.status === 'PENDING' || p.status === 'SYNCING')
+                    ? 'border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+              }`}
+              title="Open background sync queue"
+            >
+              {pendingQueue.some((p) => p.status === 'FAILED') ? (
+                <>
+                  <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                  Failed: {pendingQueue.filter((p) => p.status === 'FAILED').length}
+                </>
+              ) : pendingQueue.some((p) => p.status === 'PENDING' || p.status === 'SYNCING') ? (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  Pending: {pendingQueue.filter((p) => p.status === 'PENDING' || p.status === 'SYNCING').length}
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Synced: {pendingQueue.filter((p) => p.status === 'SYNCED').length}
+                </>
+              )}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleOpenCashBook}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#CBD9DE] bg-[#F8FBFC] px-2.5 text-xs font-semibold text-[#14313A] transition hover:border-[#0E7C86] hover:bg-[#E2F4F6]"
+              title="Today's Cash Book"
+            >
+              <Wallet className="h-3.5 w-3.5 text-[#0E7C86]" aria-hidden="true" />
+              Cash Book
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenRecentBills}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#CBD9DE] bg-[#F8FBFC] px-2.5 text-xs font-semibold text-[#14313A] transition hover:border-[#0E7C86] hover:bg-[#E2F4F6]"
+              title="Recent Bills"
+            >
+              <FileText className="h-3.5 w-3.5 text-[#0E7C86]" aria-hidden="true" />
+              Recent Bills
+            </button>
+            <button
+              type="button"
+              onClick={() => demandDialogRef.current?.showModal()}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#CBD9DE] bg-[#F8FBFC] px-2.5 text-xs font-semibold text-[#14313A] transition hover:border-[#0E7C86] hover:bg-[#E2F4F6]"
+              title="Demand Book (F6)"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-[#0E7C86]" aria-hidden="true" />
+              Demand ({demandEntries.length})
+            </button>
+          </div>
+        </div>
+
         {notice && (
           <div
             role={notice.type === 'error' ? 'alert' : 'status'}
