@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { AlertTriangle, CheckCircle2, LogOut, RefreshCw } from 'lucide-react';
 import { signOutAction } from '@/features/auth/actions';
+import { clearOfflineSessionMeta } from '@/lib/offline/session-meta';
 
 export const APP_NAV_ITEMS = [
   { href: '/pos', label: 'POS' },
@@ -144,6 +145,7 @@ export function AppHeader({
           <form action={signOutAction} className="inline-flex shrink-0">
             <button
               type="submit"
+              onClick={() => clearOfflineSessionMeta()}
               className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-white/25 bg-[#095A66]/70 px-2.5 text-xs font-semibold text-white transition hover:bg-[#095A66]"
               title="Logout"
             >

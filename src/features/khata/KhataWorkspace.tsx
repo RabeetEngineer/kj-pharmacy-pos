@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef, useState, useTransition } from 'react';
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -10,6 +10,13 @@ import {
   X,
 } from 'lucide-react';
 import { AppHeader } from '@/components/AppHeader';
+import { OfflineBanner } from '@/components/OfflineBanner';
+import {
+  cacheCustomersToDb,
+  listPendingMutations,
+  queuePendingMutation,
+  replayPendingMutations,
+} from '@/features/sync/mirror';
 import { formatPaisa, toPaisa } from '@/lib/money';
 import {
   buildWhatsAppReminderUrl,
@@ -93,13 +100,97 @@ export function KhataWorkspace({
     });
   };
 
+  const [pendingPayCount, setPendingPayCount] = useState(0);
+
+  useEffect(() => {
+    void cacheCustomersToDb(
+      customers.map((c) => ({
+        id: c.id,
+        pharmacy_id: c.pharmacy_id,
+        name: c.name,
+        phone: c.phone,
+        address: c.address,
+        credit_limit: Number(c.credit_limit ?? 0),
+        current_balance: Number(c.current_balance ?? 0),
+        is_active: c.is_active,
+      })),
+    );
+    void listPendingMutations().then((rows) => {
+      setPendingPayCount(rows.filter((r) => r.kind === 'KHATA_PAYMENT' && r.status !== 'SYNCED').length);
+    });
+
+    const handleOnline = () => {
+      void replayPendingMutations({
+        onKhataPayment: async (payload) =>
+          recordCustomerPaymentAction({
+            customerId: String(payload.customerId ?? ''),
+            amount: Number(payload.amount ?? 0),
+            paymentMethod: String(payload.paymentMethod ?? 'CASH'),
+            note: String(payload.note ?? ''),
+          }),
+        onDemandAdd: async () => ({ ok: true }),
+      }).then(({ synced, failed, records }) => {
+        setPendingPayCount(
+          records.filter((r) => r.kind === 'KHATA_PAYMENT' && r.status !== 'SYNCED').length,
+        );
+        if (synced > 0) {
+          setNotice({
+            type: failed > 0 ? 'error' : 'success',
+            text: `Auto-synced ${synced} offline Khata payment(s)${failed > 0 ? `, ${failed} failed` : ''}.`,
+          });
+        }
+      });
+    };
+
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [customers]);
+
   const handleRecordPayment = (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeCustomer) return;
+    const amountNum = Number(payAmount);
+    if (!Number.isFinite(amountNum) || amountNum <= 0) {
+      setNotice({ type: 'error', text: 'Enter a valid payment amount.' });
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const mutationId =
+        typeof crypto !== 'undefined' && 'randomUUID' in crypto
+          ? crypto.randomUUID()
+          : `khata-${Date.now()}`;
+      void queuePendingMutation({
+        clientMutationId: mutationId,
+        kind: 'KHATA_PAYMENT',
+        pharmacyId: activeCustomer.pharmacy_id,
+        label: `Khata Payment: ${activeCustomer.name} (${amountNum})`,
+        payload: {
+          customerId: activeCustomer.id,
+          amount: amountNum,
+          paymentMethod: payMethod,
+          note: payNote,
+        },
+      }).then(async () => {
+        const rows = await listPendingMutations();
+        setPendingPayCount(
+          rows.filter((r) => r.kind === 'KHATA_PAYMENT' && r.status !== 'SYNCED').length,
+        );
+      });
+      payDialogRef.current?.close();
+      setPayAmount('');
+      setPayNote('');
+      setNotice({
+        type: 'success',
+        text: `Offline: Queued payment for ${activeCustomer.name}. Will auto-sync on reconnect.`,
+      });
+      return;
+    }
+
     startTransition(async () => {
       const res = await recordCustomerPaymentAction({
         customerId: activeCustomer.id,
-        amount: Number(payAmount),
+        amount: amountNum,
         paymentMethod: payMethod,
         note: payNote,
       });
@@ -131,6 +222,12 @@ export function KhataWorkspace({
       />
 
       <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-3 px-4 py-4">
+        <OfflineBanner />
+        {pendingPayCount > 0 && (
+          <div className="rounded-md border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-900">
+            Pending Khata Payment(s): {pendingPayCount} — will auto-sync when back online.
+          </div>
+        )}
         {notice && (
           <div
             role={notice.type === 'error' ? 'alert' : 'status'}

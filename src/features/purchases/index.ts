@@ -66,6 +66,29 @@ export function checkReturnStockDeduction(
   return { allowed: true, remainingBaseUnits: availableBaseUnits - requestedReturnBaseUnits };
 }
 
+/**
+ * Computes real-world distributor billed amount & effective unit cost with bonus stock (e.g. 10+1).
+ * Formula: effective_unit_cost = (paid_qty * trade_rate * (1 - disc_pct/100)) / (paid_qty + bonus_qty)
+ */
+export function calcEffectiveUnitCost(params: {
+  paidQty: number;
+  bonusQty: number;
+  tradeRate: number;
+  tradeDiscountPct: number;
+}): { totalQty: number; billedAmount: number; effectiveUnitCost: number } {
+  const paidQty = Math.max(0, Number(params.paidQty) || 0);
+  const bonusQty = Math.max(0, Number(params.bonusQty) || 0);
+  const tradeRate = Math.max(0, Number(params.tradeRate) || 0);
+  const discPct = Math.min(100, Math.max(0, Number(params.tradeDiscountPct) || 0));
+
+  const billedAmount = Math.round(paidQty * tradeRate * (1 - discPct / 100) * 100) / 100;
+  const totalQty = paidQty + bonusQty;
+  const effectiveUnitCost =
+    totalQty > 0 ? Math.round((billedAmount / totalQty) * 10000) / 10000 : 0;
+
+  return { totalQty, billedAmount, effectiveUnitCost };
+}
+
 export interface SupplierRow {
   id: string;
   pharmacy_id: string;

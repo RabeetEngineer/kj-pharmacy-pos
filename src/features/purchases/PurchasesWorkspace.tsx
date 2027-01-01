@@ -12,6 +12,9 @@ import {
   X,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { OfflineBanner } from '@/components/OfflineBanner';
+import { cacheSuppliersToDb } from '@/features/sync/mirror';
+import { DrapGrnQuickAdd } from './DrapGrnQuickAdd';
 import { formatPaisa, fromPaisa, toPaisa } from '@/lib/money';
 import { toBaseUnits, type UnitLevel } from '@/lib/units';
 import type { MedicineRow } from '@/features/inventory';
@@ -67,6 +70,20 @@ export function PurchasesWorkspace({
   returnsList: PurchaseReturnRow[];
 }) {
   const [tab, setTab] = useState<TabKey>(initialTab);
+
+  useEffect(() => {
+    void cacheSuppliersToDb(
+      suppliers.map((s) => ({
+        id: s.id,
+        pharmacy_id: s.pharmacy_id,
+        name: s.name,
+        company: s.contact_person ?? null,
+        phone: s.phone,
+        current_payable: Number(s.current_payable ?? 0),
+        is_active: s.is_active,
+      })),
+    );
+  }, [suppliers]);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [isPending, startTransition] = useTransition();
 
@@ -281,6 +298,7 @@ export function PurchasesWorkspace({
       userName={userName}
       counterCode={counterCode}
     >
+      <OfflineBanner />
         {notice && (
           <div
             role={notice.type === 'error' ? 'alert' : 'status'}
@@ -460,6 +478,16 @@ export function PurchasesWorkspace({
         {/* TAB 2: RECEIVE PURCHASE BILL (GRN) */}
         {tab === 'grn' && (
           <div className="space-y-3">
+            <DrapGrnQuickAdd
+              suppliers={suppliers}
+              supplierId={grnSupplierId}
+              onChangeSupplier={setGrnSupplierId}
+              invoiceNumber={grnInvoiceNo}
+              purchaseDate={grnDate}
+              onSuccess={(msg) => showNotice('success', msg)}
+              onError={(msg) => showNotice('error', msg)}
+            />
+
             <form onSubmit={handleSaveGrn} className="space-y-3 rounded-lg border border-[#D5E2E6] bg-white p-4">
               <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-4">
                 <label className="space-y-1">

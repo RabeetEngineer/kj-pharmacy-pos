@@ -10,6 +10,7 @@ import {
   Users,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { MasterCatalogPanel } from '@/features/master-catalog/MasterCatalogPanel';
 import { calcGross, formatPaisa, toPaisa } from '@/lib/money';
 import { getAuthAndStaff } from '@/lib/supabase/auth';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
@@ -168,6 +169,8 @@ async function AdminLoader() {
             );
           })}
         </div>
+
+        <MasterCatalogPanel />
     </AppShell>
   );
 }

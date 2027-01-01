@@ -30,6 +30,9 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
+# generated local data exports (DRAP CSV dumps)
+/data/
+
 # environment secrets (strictly ignored; template allowed)
 .env
 .env.local

@@ -10,6 +10,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { OfflineBanner } from '@/components/OfflineBanner';
 import { formatPaisa } from '@/lib/money';
 import type { DrugLicenseType } from './index';
 import { traceBatchRecallAction, type RecallTraceResult } from './actions';
@@ -128,6 +129,7 @@ export function ComplianceWorkspace({
       userName={userName}
       counterCode={counterCode}
     >
+      <OfflineBanner />
         {/* License Mode Banner */}
         <div
           className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-4 py-2.5 text-xs ${

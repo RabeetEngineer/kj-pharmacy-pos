@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { toPaisa } from '@/lib/money';
+import { calcLineTotal, toPaisa } from '@/lib/money';
 import {
   addDemandEntry,
   addHeldBill,
@@ -87,6 +87,22 @@ describe('POS FEFO multi-batch cart split & unit pricing', () => {
     expect(calcUnitRatePaisa(toPaisa('4.50'), 'base', config)).toBe(450);
     expect(calcUnitRatePaisa(toPaisa('4.50'), 'strip', config)).toBe(4500);
     expect(calcUnitRatePaisa(toPaisa('4.50'), 'box', config)).toBe(22500);
+  });
+
+  it("calculates Tesavel 14's Box vs Tab line totals (MRP Rs. 1,438.47 per Box = Rs. 102.75 per Tab)", () => {
+    const tesavelConfig = { unitsPerStrip: 14, stripsPerBox: 1 };
+    // Stored per-Tab base price = round(1438.47 / 14, 2) = 102.75 (10275 paisa)
+    const tabBasePaisa = toPaisa(Math.round((1438.47 / 14) * 100) / 100);
+    expect(tabBasePaisa).toBe(10275);
+
+    const tabRate = calcUnitRatePaisa(tabBasePaisa, 'base', tesavelConfig);
+    const tabLine = calcLineTotal({ unitPricePaisa: tabRate, qty: 1 });
+    expect(tabLine.netPaisa).toBe(10275); // Rs. 102.75 for 1 Tab
+
+    const boxRate = calcUnitRatePaisa(tabBasePaisa, 'box', tesavelConfig);
+    const boxLine = calcLineTotal({ unitPricePaisa: boxRate, qty: 1 });
+    // Note: 102.75 * 14 = 1438.50 (+Rs. 0.03 rounding vs 1438.47 because DB stores 2dp per-base-unit retail_price)
+    expect(boxLine.netPaisa).toBe(143850);
   });
 });
 

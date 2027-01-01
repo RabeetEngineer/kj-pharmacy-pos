@@ -3,6 +3,7 @@
 import { useState, useTransition } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
+import { OfflineBanner } from '@/components/OfflineBanner';
 import { formatPaisa } from '@/lib/money';
 import type { ProfitLossSummary } from './index';
 import { fetchProfitLossReportAction } from './actions';
@@ -86,6 +87,7 @@ export function ReportsWorkspace({
       userName={userName}
       counterCode={counterCode}
     >
+      <OfflineBanner />
         <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#D5E2E6] bg-white px-3.5 py-2.5 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
             <button type="button" onClick={() => pickPreset('today')} className="rounded border border-[#CBD9DE] px-2.5 py-1 font-semibold hover:bg-[#E2F4F6]">Today</button>

@@ -19,6 +19,12 @@ function isProtectedPath(pathname: string): boolean {
   );
 }
 
+function hasSupabaseAuthCookie(request: NextRequest): boolean {
+  return request.cookies
+    .getAll()
+    .some((cookie) => cookie.name.startsWith('sb-') && cookie.name.includes('auth-token'));
+}
+
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({
     request: {
@@ -32,6 +38,9 @@ export async function proxy(request: NextRequest) {
   if (!url || !anonKey) {
     return response;
   }
+
+  const hasAuthCookie = hasSupabaseAuthCookie(request);
+  const { pathname } = request.nextUrl;
 
   const supabase = createServerClient(url, anonKey, {
     cookies: {
@@ -54,11 +63,24 @@ export async function proxy(request: NextRequest) {
     },
   });
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  let user = null;
+  let authLookupFailed = false;
 
-  const { pathname } = request.nextUrl;
+  try {
+    const result = await supabase.auth.getUser();
+    user = result.data.user;
+    if (!user && result.error && /fetch|network|timeout|enotfound|econnrefused/i.test(result.error.message)) {
+      authLookupFailed = true;
+    }
+  } catch {
+    authLookupFailed = true;
+  }
+
+  // Offline-safe session guard: if Supabase auth is unreachable but the user already holds
+  // a session cookie, do NOT bounce them to /login — let cached routes continue working.
+  if (authLookupFailed && hasAuthCookie) {
+    return response;
+  }
 
   if (!user && (isProtectedPath(pathname) || pathname === '/setup')) {
     const loginUrl = request.nextUrl.clone();

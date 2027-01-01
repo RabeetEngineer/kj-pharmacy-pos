@@ -21,6 +21,8 @@ import {
   X,
 } from 'lucide-react';
 import { AppHeader } from '@/components/AppHeader';
+import { OfflineBanner } from '@/components/OfflineBanner';
+import { saveOfflineSessionMeta } from '@/lib/offline/session-meta';
 import {
   calcChange,
   calcLineTotal,
@@ -46,6 +48,17 @@ import {
   removeSyncedSale,
   replayPendingSales,
 } from '@/features/sync/worker';
+import {
+  applyPendingSalesToMedicines,
+  cacheCustomersToDb,
+  cacheDemandBookToDb,
+  cacheRecentBillsToDb,
+  loadCatalogFromDb,
+  loadCustomersFromDb,
+  loadDemandBookFromDb,
+  queuePendingMutation,
+  replayPendingMutations,
+} from '@/features/sync/mirror';
 import type { PendingSaleRecord } from '@/features/sync/queue';
 import {
   fetchCashBookAction,
@@ -217,8 +230,58 @@ export function PosWorkspace({
         saveDemandBook(mapped);
       }
     });
-    void listPendingSales().then(setPendingQueue);
+    void listPendingSales().then(async (queued) => {
+      setPendingQueue(queued);
+      const sourceMeds =
+        initialMedicines.length > 0 ? initialMedicines : await loadCatalogFromDb(pharmacyId);
+      setMedicines(applyPendingSalesToMedicines(sourceMeds, queued));
+    });
     void cacheCatalogToIndexedDb(initialMedicines);
+    void cacheCustomersToDb(
+      initialCustomers.map((c) => ({
+        id: c.id,
+        pharmacy_id: c.pharmacy_id,
+        name: c.name,
+        phone: c.phone,
+        address: c.address,
+        credit_limit: Number(c.credit_limit ?? 0),
+        current_balance: Number(c.current_balance ?? 0),
+        is_active: c.is_active,
+      })),
+    );
+    if (initialCustomers.length === 0) {
+      void loadCustomersFromDb().then((cached) => {
+        if (cached.length > 0) {
+          setCustomers(
+            cached.map((c) => ({
+              ...c,
+              created_at: new Date().toISOString(),
+            })),
+          );
+        }
+      });
+    }
+    void loadDemandBookFromDb().then((cached) => {
+      if (cached.length > 0 && demandEntries.length === 0) {
+        setDemandEntries(
+          cached.map((d) => ({
+            id: d.id,
+            medicineName: d.medicine_name,
+            note: d.note,
+            requestedQty: d.requested_qty,
+            createdAt: d.created_at,
+          })),
+        );
+      }
+    });
+    saveOfflineSessionMeta({
+      pharmacyId,
+      pharmacyName,
+      branchName,
+      userName: cashierName,
+      counterCode,
+      role: 'cashier',
+    });
     setIsOnline(typeof navigator !== 'undefined' ? navigator.onLine : true);
 
     const handleOnline = () => {
@@ -230,6 +293,41 @@ export function PosWorkspace({
             failed > 0 ? 'error' : 'success',
             `Auto-sync finished: ${synced} synced, ${failed} failed.`,
           );
+        }
+      });
+      void replayPendingMutations({
+        onKhataPayment: async () => ({ ok: true }),
+        onDemandAdd: async (payload) => {
+          const res = await addDemandBookDbAction({
+            medicineName: String(payload.medicineName ?? ''),
+            requestedQty: Number(payload.requestedQty ?? 1),
+            note: String(payload.note ?? ''),
+          });
+          return { ok: res.ok, error: res.error };
+        },
+      }).then(async ({ synced }) => {
+        if (synced > 0) {
+          const refreshed = await fetchDemandBookAction();
+          if (refreshed.ok && refreshed.entries) {
+            const mapped = refreshed.entries.map((d) => ({
+              id: d.id,
+              medicineName: d.medicine_name,
+              note: d.note ?? '',
+              requestedQty: d.requested_qty,
+              createdAt: d.created_at,
+            }));
+            setDemandEntries(mapped);
+            saveDemandBook(mapped);
+            void cacheDemandBookToDb(
+              refreshed.entries.map((d) => ({
+                id: d.id,
+                medicine_name: d.medicine_name,
+                note: d.note ?? '',
+                requested_qty: d.requested_qty,
+                created_at: d.created_at,
+              })),
+            );
+          }
         }
       });
     };
@@ -630,6 +728,39 @@ export function PosWorkspace({
     setNewDemandNote('');
     setNewDemandQty('1');
 
+    const localId = generateClientTxId();
+    const fallback: DemandBookEntry = {
+      id: localId,
+      medicineName: medName,
+      note: noteText,
+      requestedQty: reqQty,
+      createdAt: new Date().toISOString(),
+    };
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const next = addDemandEntry(demandEntries, fallback);
+      setDemandEntries(next);
+      saveDemandBook(next);
+      void queuePendingMutation({
+        clientMutationId: localId,
+        kind: 'DEMAND_ADD',
+        pharmacyId,
+        label: `Demand: ${medName} (x${reqQty})`,
+        payload: { medicineName: medName, requestedQty: reqQty, note: noteText },
+      });
+      void cacheDemandBookToDb(
+        next.map((d) => ({
+          id: d.id,
+          medicine_name: d.medicineName,
+          note: d.note,
+          requested_qty: d.requestedQty,
+          created_at: d.createdAt,
+        })),
+      );
+      notify('info', `Offline: "${medName}" queued in Demand Book — will auto-sync on reconnect.`);
+      return;
+    }
+
     startTransition(async () => {
       const res = await addDemandBookDbAction({
         medicineName: medName,
@@ -647,19 +778,28 @@ export function PosWorkspace({
         const next = addDemandEntry(demandEntries, entry);
         setDemandEntries(next);
         saveDemandBook(next);
+        void cacheDemandBookToDb(
+          next.map((d) => ({
+            id: d.id,
+            medicine_name: d.medicineName,
+            note: d.note,
+            requested_qty: d.requestedQty,
+            created_at: d.createdAt,
+          })),
+        );
         notify('success', `Logged "${medName}" in Demand Book.`);
       } else {
-        const fallback: DemandBookEntry = {
-          id: generateClientTxId(),
-          medicineName: medName,
-          note: noteText,
-          requestedQty: reqQty,
-          createdAt: new Date().toISOString(),
-        };
         const next = addDemandEntry(demandEntries, fallback);
         setDemandEntries(next);
         saveDemandBook(next);
-        notify('info', `Saved "${medName}" locally (run 003_phase4_purchases_khata.sql for DB sync).`);
+        void queuePendingMutation({
+          clientMutationId: localId,
+          kind: 'DEMAND_ADD',
+          pharmacyId,
+          label: `Demand: ${medName} (x${reqQty})`,
+          payload: { medicineName: medName, requestedQty: reqQty, note: noteText },
+        });
+        notify('info', `Saved "${medName}" locally — queued for sync.`);
       }
     });
   };
@@ -703,6 +843,17 @@ export function PosWorkspace({
       const res = await fetchRecentBillsAction();
       if (res.ok && res.bills) {
         setRecentBills(res.bills);
+        void cacheRecentBillsToDb(
+          res.bills.map((b) => ({
+            id: b.id,
+            invoice_number: b.invoiceNumber,
+            bill_type: b.billType,
+            payment_mode: b.paymentMode,
+            customer_name: b.customerName,
+            net_payable: b.netPayablePaisa / 100,
+            created_at: b.createdAt,
+          })),
+        );
       } else {
         notify('error', res.error ?? 'Failed to load recent bills.');
       }
@@ -1118,6 +1269,7 @@ export function PosWorkspace({
 
       {/* MAIN CONTENT */}
       <main className="no-print mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-3 px-4 py-4">
+        <OfflineBanner />
         {/* POS Page Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#D5E2E6] bg-white px-3.5 py-2 shadow-[0_1px_2px_rgba(15,43,51,0.03)]">
           <div className="flex flex-wrap items-center gap-2">
@@ -1223,15 +1375,23 @@ export function PosWorkspace({
         {medicines.length === 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
             <span>
-              <strong>No medicines in your catalog yet.</strong> Add medicines or load the 5 demo
-              Pakistani medicines from Inventory before billing.
+              <strong>No medicines in your catalog yet.</strong> Receive stock from Purchases (GRN)
+              using the DRAP catalog, or add medicines from Inventory before billing.
             </span>
-            <Link
-              href="/inventory"
-              className="rounded-md bg-[#0E7C86] px-3 py-1 text-xs font-semibold text-white hover:bg-[#095A66]"
-            >
-              Go to Inventory
-            </Link>
+            <div className="flex items-center gap-2">
+              <Link
+                href="/purchases"
+                className="rounded-md bg-[#0E7C86] px-3 py-1 text-xs font-semibold text-white hover:bg-[#095A66]"
+              >
+                Go to Purchases
+              </Link>
+              <Link
+                href="/inventory"
+                className="rounded-md border border-[#0E7C86] bg-white px-3 py-1 text-xs font-semibold text-[#095A66] hover:bg-[#E2F4F6]"
+              >
+                Go to Inventory
+              </Link>
+            </div>
           </div>
         )}
 
@@ -1773,6 +1933,8 @@ export function PosWorkspace({
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
+                title="Show same generic-salt substitutes (Alt+G)"
+                aria-label="Show generic-salt substitutes"
                 disabled={!selectedRow}
                 onClick={() => subDialogRef.current?.showModal()}
                 className="inline-flex h-7 items-center gap-1 rounded border border-[#0E7C86]/35 bg-white px-2 text-[11px] font-semibold text-[#095A66] hover:bg-[#E2F4F6] disabled:opacity-50"
@@ -1781,6 +1943,8 @@ export function PosWorkspace({
               </button>
               <button
                 type="button"
+                title="Switch batch for selected item (F3)"
+                aria-label="Switch batch"
                 disabled={!selectedRow}
                 onClick={() => batchDialogRef.current?.showModal()}
                 className="inline-flex h-7 items-center gap-1 rounded border border-[#CBD9DE] bg-white px-2 text-[11px] font-semibold text-[#14313A] hover:bg-[#EEF4F6] disabled:opacity-50"
@@ -1870,6 +2034,8 @@ export function PosWorkspace({
               <div className="flex items-center gap-2 border-l border-[#E6EEF1] pl-4">
                 <button
                   type="button"
+                  title="Save bill immediately and open thermal receipt print (F12)"
+                  aria-label="Save and print bill"
                   disabled={isPending || cart.length === 0 || blockedCartItems.length > 0 || Boolean(udhaarBlockReason)}
                   onClick={() => handleSaveSale(true)}
                   className="inline-flex h-10 items-center gap-1.5 rounded-md bg-[#0D9488] px-4 text-xs font-bold text-white shadow-sm hover:bg-[#0F766E] disabled:opacity-60"
@@ -1879,6 +2045,8 @@ export function PosWorkspace({
                 </button>
                 <button
                   type="button"
+                  title="Save bill immediately without printing (Ctrl+S)"
+                  aria-label="Save bill only"
                   disabled={isPending || cart.length === 0 || blockedCartItems.length > 0 || Boolean(udhaarBlockReason)}
                   onClick={() => handleSaveSale(false)}
                   className="inline-flex h-10 items-center gap-1.5 rounded-md border border-[#0E7C86] bg-white px-3.5 text-xs font-bold text-[#095A66] hover:bg-[#E2F4F6] disabled:opacity-60"
